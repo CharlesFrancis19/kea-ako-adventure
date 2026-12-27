@@ -15,8 +15,12 @@ import {
 } from "@/lib/questions";
 import {
   applyAnswer,
+  applyStars,
   levelForMode,
+  runProfileForBand,
+  sceneForStep,
   MAX_LEVEL,
+  type SceneId,
 } from "@/lib/game";
 import { buyItem, getItem, SHOP_ITEMS, toggleEquip } from "@/lib/shop";
 import {
@@ -30,12 +34,15 @@ import {
   isFirebaseConfigured,
   saveCloudProgress,
 } from "@/lib/firebase";
-import { gameBridge } from "@/lib/bridge";
+import {
+  gameBridge,
+  type RunFinishedPayload,
+  type RunStartPayload,
+} from "@/lib/bridge";
 import {
   playBuy,
   playClick,
   playCorrect,
-  playHop,
   playLevelUp,
   playWrong,
   setMuted,
@@ -53,6 +60,12 @@ const MODE_INFO: Record<Mode, { title: string; emoji: string; blurb: string }> =
   spelling: { title: "Spelling", emoji: "✏️", blurb: "Finish the word" },
   counting: { title: "Counting & Maths", emoji: "🔢", blurb: "Count, add, take away" },
   words: { title: "Words & Colours", emoji: "🌈", blurb: "Words, colours and animals" },
+};
+
+const ZONE_INFO: Record<SceneId, { title: string; emoji: string }> = {
+  beach: { title: "Sunny Beach", emoji: "🏖️" },
+  bush: { title: "Green Bush", emoji: "🌿" },
+  mountains: { title: "High Mountains", emoji: "🏔️" },
 };
 
 const CHEERS = [
@@ -74,12 +87,21 @@ const TRY_AGAIN = [
 ];
 
 type Screen = "home" | "play" | "shop";
+type RunPhase = "idle" | "running" | "gate" | "finished";
 
 interface Feedback {
   kind: "correct" | "wrong";
   text: string;
   earned?: number;
   levelledUp?: boolean;
+}
+
+interface RunResults {
+  stars: number;
+  gates: number;
+  answerPoints: number;
+  correct: number;
+  levelledUp: boolean;
 }
 
 export default function Game() {
@@ -91,13 +113,23 @@ export default function Game() {
   const [question, setQuestion] = useState<Question | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [wrongPicks, setWrongPicks] = useState<ReadonlySet<string>>(new Set());
-  const [sessionStep, setSessionStep] = useState(0);
   const [nameDraft, setNameDraft] = useState("");
+
+  // --- run state (v2) ---
+  const [runPhase, setRunPhase] = useState<RunPhase>("idle");
+  const [runZone, setRunZone] = useState<SceneId>("beach");
+  const [gateIndex, setGateIndex] = useState(0);
+  const [gatesDone, setGatesDone] = useState(0);
+  const [totalGates, setTotalGates] = useState(0);
+  const [runStars, setRunStars] = useState(0);
+  const [results, setResults] = useState<RunResults | null>(null);
 
   const progressRef = useRef(progress);
   progressRef.current = progress;
-  const stepRef = useRef(sessionStep);
-  stepRef.current = sessionStep;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const runRef = useRef({ answerPoints: 0, correct: 0, levelledUp: false });
+  const pendingRunRef = useRef<RunStartPayload | null>(null);
   const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -110,6 +142,7 @@ export default function Game() {
     setNameDraft(local.displayName);
     setMuted(local.muted);
     gameBridge.emit("equip", local.equippedItems);
+    gameBridge.emit("set-zone", sceneForStep(local.totalCorrect));
     setLoaded(true);
 
     // Firebase mode: sign in anonymously and adopt cloud progress if the
@@ -143,27 +176,96 @@ export default function Game() {
     }
   }, [progress, loaded, cloudUid]);
 
-  /* ------------------------------ questions ----------------------------- */
-  const nextQuestion = useCallback((forMode: Mode, from: Progress) => {
-    const level = levelForMode(from, forMode);
-    setQuestion(generateQuestion(activePack, forMode, from.ageBand, level));
-    setFeedback(null);
-    setWrongPicks(new Set());
+  /* --------------------------- run event wiring -------------------------- */
+  useEffect(() => {
+    const offGate = gameBridge.on("gate-reached", (payload) => {
+      const idx = typeof payload === "number" ? payload : 1;
+      setGateIndex(idx);
+      setRunPhase("gate");
+      const from = progressRef.current;
+      const m = modeRef.current;
+      setQuestion(
+        generateQuestion(activePack, m, from.ageBand, levelForMode(from, m)),
+      );
+      setFeedback(null);
+      setWrongPicks(new Set());
+    });
+    const offStar = gameBridge.on("star", (payload) => {
+      if (typeof payload === "number") setRunStars(payload);
+    });
+    const offDone = gameBridge.on("run-finished", (payload) => {
+      const done = payload as RunFinishedPayload;
+      setProgress((current) => applyStars(current, done.stars));
+      setResults({
+        stars: done.stars,
+        gates: done.gates,
+        answerPoints: runRef.current.answerPoints,
+        correct: runRef.current.correct,
+        levelledUp: runRef.current.levelledUp,
+      });
+      setRunPhase("finished");
+      pendingRunRef.current = null;
+      playLevelUp();
+    });
+    const offReady = gameBridge.on("scene-ready", () => {
+      // If a run was requested before Phaser finished loading, start now.
+      if (pendingRunRef.current) {
+        gameBridge.emit("start-run", pendingRunRef.current);
+      }
+    });
+    return () => {
+      offGate();
+      offStar();
+      offDone();
+      offReady();
+    };
   }, []);
 
-  const startMode = useCallback(
-    (m: Mode) => {
-      playClick();
-      setMode(m);
-      setScreen("play");
-      nextQuestion(m, progressRef.current);
-    },
-    [nextQuestion],
-  );
+  /* ------------------------------- run flow ------------------------------ */
+  const startMode = useCallback((m: Mode) => {
+    playClick();
+    const from = progressRef.current;
+    const profile = runProfileForBand(from.ageBand);
+    const zone = sceneForStep(from.totalCorrect);
+    setMode(m);
+    modeRef.current = m;
+    setScreen("play");
+    setQuestion(null);
+    setFeedback(null);
+    setWrongPicks(new Set());
+    setResults(null);
+    setRunStars(0);
+    setGateIndex(0);
+    setGatesDone(0);
+    setTotalGates(profile.gates);
+    setRunZone(zone);
+    runRef.current = { answerPoints: 0, correct: 0, levelledUp: false };
+    const payload: RunStartPayload = {
+      zone,
+      band: from.ageBand,
+      gates: profile.gates,
+      equipped: from.equippedItems,
+    };
+    pendingRunRef.current = payload;
+    setRunPhase("running");
+    gameBridge.emit("start-run", payload);
+  }, []);
+
+  const goHome = useCallback(() => {
+    playClick();
+    if (advanceTimer.current) clearTimeout(advanceTimer.current);
+    pendingRunRef.current = null;
+    gameBridge.emit("stop-run");
+    gameBridge.emit("set-zone", sceneForStep(progressRef.current.totalCorrect));
+    setRunPhase("idle");
+    setScreen("home");
+  }, []);
 
   const handleChoice = useCallback(
     (choice: Choice) => {
-      if (!question || feedback?.kind === "correct") return;
+      if (!question || runPhase !== "gate" || feedback?.kind === "correct") {
+        return;
+      }
       const isCorrect = choice.id === question.correctChoiceId;
 
       if (!isCorrect) {
@@ -181,16 +283,14 @@ export default function Game() {
 
       const outcome = applyAnswer(progressRef.current, question.mode, true);
       setProgress(outcome.progress);
-      const nextStep = stepRef.current + 1;
-      setSessionStep(nextStep);
-      gameBridge.emit("step", nextStep);
+      runRef.current.answerPoints += outcome.earned;
+      runRef.current.correct += 1;
+      setGatesDone((n) => n + 1);
       if (outcome.levelledUp) {
+        runRef.current.levelledUp = true;
         playLevelUp();
-        gameBridge.emit("celebrate");
       } else {
         playCorrect();
-        playHop();
-        gameBridge.emit("correct");
       }
       setFeedback({
         kind: "correct",
@@ -202,10 +302,14 @@ export default function Game() {
       });
       if (advanceTimer.current) clearTimeout(advanceTimer.current);
       advanceTimer.current = setTimeout(() => {
-        nextQuestion(question.mode, outcome.progress);
-      }, 1500);
+        setQuestion(null);
+        setFeedback(null);
+        setWrongPicks(new Set());
+        setRunPhase("running");
+        gameBridge.emit("gate-open");
+      }, 1200);
     },
-    [question, feedback, nextQuestion],
+    [question, feedback, runPhase],
   );
 
   /* -------------------------------- shop -------------------------------- */
@@ -222,7 +326,7 @@ export default function Game() {
     });
     playBuy();
     gameBridge.emit("equip", equipped);
-    gameBridge.emit("correct"); // confetti burst in the world
+    gameBridge.emit("celebrate"); // Kiki shows off the new gear up top
   }, []);
 
   const handleToggleEquip = useCallback((itemId: string) => {
@@ -234,15 +338,10 @@ export default function Game() {
     gameBridge.emit("equip", next);
   }, []);
 
-  const selectBand = useCallback(
-    (band: AgeBand) => {
-      playClick();
-      const next = { ...progressRef.current, ageBand: band };
-      setProgress(next);
-      if (screen === "play") nextQuestion(mode, next);
-    },
-    [screen, mode, nextQuestion],
-  );
+  const selectBand = useCallback((band: AgeBand) => {
+    playClick();
+    setProgress((p) => ({ ...p, ageBand: band }));
+  }, []);
 
   const toggleMute = useCallback(() => {
     setProgress((p) => ({ ...p, muted: !p.muted }));
@@ -284,12 +383,24 @@ export default function Game() {
 
       {screen === "home" && (
         <section className="panel pop-in">
-          <h1 className="greeting">
-            {progress.displayName
-              ? `Hello, ${progress.displayName}!`
-              : "Hello, explorer!"}{" "}
-            Ready to play?
-          </h1>
+          <div className="hero">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              className="hero-kiki"
+              src="sprites/kiki-idle.png"
+              alt="Kiki the Kea"
+            />
+            <div className="hero-text">
+              <h1 className="game-title">Kiki&apos;s Ako Adventure</h1>
+              <p className="greeting">
+                {progress.displayName
+                  ? `Hello, ${progress.displayName}!`
+                  : "Hello, explorer!"}{" "}
+                Run with Kiki, grab the stars, and burst through the question
+                gates!
+              </p>
+            </div>
+          </div>
 
           <div className="name-row">
             <label htmlFor="player-name">Your name:</label>
@@ -327,7 +438,7 @@ export default function Game() {
             })}
           </div>
 
-          <h2 className="section-title">Pick a game!</h2>
+          <h2 className="section-title">Pick a game — then RUN!</h2>
           <div className="mode-grid">
             {MODES.map((m) => {
               const info = MODE_INFO[m];
@@ -376,122 +487,216 @@ export default function Game() {
         </section>
       )}
 
-      {screen === "play" && question && (
+      {screen === "play" && (
         <section className="panel pop-in">
           <div className="play-head">
-            <button
-              type="button"
-              className="back-btn"
-              onClick={() => {
-                playClick();
-                setScreen("home");
-              }}
-            >
+            <button type="button" className="back-btn" onClick={goHome}>
               🏠 Home
             </button>
             <span className="play-title">
-              {MODE_INFO[question.mode].emoji} {MODE_INFO[question.mode].title}
+              {MODE_INFO[mode].emoji} {MODE_INFO[mode].title}
             </span>
             <span className="level-badge">
-              {bandInfo.label} · Level {question.level}
+              {ZONE_INFO[runZone].emoji} {ZONE_INFO[runZone].title}
             </span>
           </div>
 
-          <h2 className="prompt">{question.prompt}</h2>
-          {question.promptSub && <p className="prompt-sub">{question.promptSub}</p>}
-
-          {question.bigEmoji && (
-            <div className="big-emoji wiggle">{question.bigEmoji}</div>
-          )}
-          {question.swatchHex && (
-            <div
-              className="big-swatch"
-              style={{ backgroundColor: question.swatchHex }}
-            />
-          )}
-          {question.tiles && (
-            <div className="tiles" aria-label="Word with a missing letter">
-              {question.tiles.map((t, i) => (
-                <span key={i} className={t === "_" ? "tile blank" : "tile"}>
-                  {t === "_" ? "?" : t}
-                </span>
+          <div className="run-hud" aria-live="polite">
+            <span className="run-stars">⭐ {runStars} this run</span>
+            <span className="gate-pips" aria-label={`Gate ${gateIndex} of ${totalGates}`}>
+              {Array.from({ length: totalGates }, (_, i) => (
+                <span
+                  key={i}
+                  className={
+                    i < gatesDone
+                      ? "pip done"
+                      : runPhase === "gate" && i === gateIndex - 1
+                        ? "pip now"
+                        : "pip"
+                  }
+                />
               ))}
+            </span>
+            <span className="run-gates">
+              {runPhase === "finished"
+                ? "Finished! 🏁"
+                : `Gate ${Math.min(gatesDone + 1, totalGates)} of ${totalGates}`}
+            </span>
+          </div>
+
+          {runPhase === "running" && (
+            <div className="run-hint">
+              <p className="hint-big">Tap the picture — or press SPACE — to make Kiki JUMP! 🦜💨</p>
+              <p className="hint-small">
+                Run through the ⭐ stars to collect them. When a big wooden
+                gate blocks the path, answer its question to burst through!
+              </p>
             </div>
           )}
-          {question.countGroups && (
-            <div className="count-area">
-              {question.countGroups.map((group, gi) => (
-                <div key={gi} className="count-group">
-                  {Array.from({ length: group.count }, (_, i) => (
-                    <span
-                      key={i}
-                      className={
-                        group.fadedFrom !== undefined && i >= group.fadedFrom
-                          ? "count-obj faded"
-                          : "count-obj"
-                      }
-                    >
-                      {group.emoji}
+
+          {runPhase === "gate" && question && (
+            <>
+              <h2 className="prompt">{question.prompt}</h2>
+              {question.promptSub && (
+                <p className="prompt-sub">{question.promptSub}</p>
+              )}
+
+              {question.bigEmoji && (
+                <div className="big-emoji wiggle">{question.bigEmoji}</div>
+              )}
+              {question.swatchHex && (
+                <div
+                  className="big-swatch"
+                  style={{ backgroundColor: question.swatchHex }}
+                />
+              )}
+              {question.tiles && (
+                <div className="tiles" aria-label="Word with a missing letter">
+                  {question.tiles.map((t, i) => (
+                    <span key={i} className={t === "_" ? "tile blank" : "tile"}>
+                      {t === "_" ? "?" : t}
                     </span>
                   ))}
                 </div>
-              ))}
-            </div>
+              )}
+              {question.countGroups && (
+                <div className="count-area">
+                  {question.countGroups.map((group, gi) => (
+                    <div key={gi} className="count-group">
+                      {Array.from({ length: group.count }, (_, i) => (
+                        <span
+                          key={i}
+                          className={
+                            group.fadedFrom !== undefined &&
+                            i >= group.fadedFrom
+                              ? "count-obj faded"
+                              : "count-obj"
+                          }
+                        >
+                          {group.emoji}
+                        </span>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="choices" role="group" aria-label="Answer choices">
+                {question.choices.map((choice) => {
+                  const isWrong = wrongPicks.has(choice.id);
+                  const isCorrectPick =
+                    feedback?.kind === "correct" &&
+                    choice.id === question.correctChoiceId;
+                  return (
+                    <button
+                      key={choice.id}
+                      type="button"
+                      disabled={isWrong || feedback?.kind === "correct"}
+                      className={`choice${isWrong ? " wrong" : ""}${isCorrectPick ? " correct" : ""}`}
+                      onClick={() => handleChoice(choice)}
+                    >
+                      {choice.colourHex && (
+                        <span
+                          className="choice-swatch"
+                          style={{ backgroundColor: choice.colourHex }}
+                        />
+                      )}
+                      {choice.emoji && (
+                        <span className="choice-emoji">{choice.emoji}</span>
+                      )}
+                      <span className="choice-label">{choice.label}</span>
+                      {choice.subLabel && (
+                        <span className="choice-sub">{choice.subLabel}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {feedback && (
+                <div
+                  className={`feedback ${feedback.kind}`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  {feedback.kind === "correct" ? "🎉" : "💪"} {feedback.text}
+                  {feedback.kind === "correct" && feedback.earned ? (
+                    <span className="earned"> +{feedback.earned} ⭐</span>
+                  ) : null}
+                </div>
+              )}
+            </>
           )}
 
-          <div
-            className="choices"
-            role="group"
-            aria-label="Answer choices"
-          >
-            {question.choices.map((choice) => {
-              const isWrong = wrongPicks.has(choice.id);
-              const isCorrectPick =
-                feedback?.kind === "correct" &&
-                choice.id === question.correctChoiceId;
-              return (
+          {runPhase === "finished" && results && (
+            <div className="results">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                className="results-kiki"
+                src="sprites/kiki-celebrate.png"
+                alt="Kiki celebrating"
+              />
+              <h2 className="results-title">
+                🏁 You finished the {ZONE_INFO[runZone].title} run!
+              </h2>
+              {results.levelledUp && (
+                <p className="levelup-banner">
+                  ⭐ LEVEL UP! {MODE_INFO[mode].title} is now Level{" "}
+                  {levelForMode(progress, mode)}! ⭐
+                </p>
+              )}
+              <div className="results-grid">
+                <div className="result-stat">
+                  <span className="result-num">⭐ {results.stars}</span>
+                  <span className="result-label">stars collected</span>
+                </div>
+                <div className="result-stat">
+                  <span className="result-num">
+                    ✅ {results.correct} / {results.gates}
+                  </span>
+                  <span className="result-label">gates burst open</span>
+                </div>
+                <div className="result-stat">
+                  <span className="result-num">🎯 +{results.answerPoints}</span>
+                  <span className="result-label">answer points</span>
+                </div>
+              </div>
+              <div className="results-actions">
                 <button
-                  key={choice.id}
                   type="button"
-                  disabled={isWrong || feedback?.kind === "correct"}
-                  className={`choice${isWrong ? " wrong" : ""}${isCorrectPick ? " correct" : ""}`}
-                  onClick={() => handleChoice(choice)}
+                  className="big-btn primary"
+                  onClick={() => startMode(mode)}
                 >
-                  {choice.colourHex && (
-                    <span
-                      className="choice-swatch"
-                      style={{ backgroundColor: choice.colourHex }}
-                    />
-                  )}
-                  {choice.emoji && (
-                    <span className="choice-emoji">{choice.emoji}</span>
-                  )}
-                  <span className="choice-label">{choice.label}</span>
-                  {choice.subLabel && (
-                    <span className="choice-sub">{choice.subLabel}</span>
-                  )}
+                  🏃 Run again!
                 </button>
-              );
-            })}
-          </div>
-
-          {feedback && (
-            <div
-              className={`feedback ${feedback.kind}`}
-              role="status"
-              aria-live="polite"
-            >
-              {feedback.kind === "correct" ? "🎉" : "💪"} {feedback.text}
-              {feedback.kind === "correct" && feedback.earned ? (
-                <span className="earned"> +{feedback.earned} ⭐</span>
-              ) : null}
+                <button
+                  type="button"
+                  className="big-btn"
+                  onClick={() => {
+                    playClick();
+                    pendingRunRef.current = null;
+                    gameBridge.emit("stop-run");
+                    gameBridge.emit(
+                      "set-zone",
+                      sceneForStep(progressRef.current.totalCorrect),
+                    );
+                    setRunPhase("idle");
+                    setScreen("shop");
+                  }}
+                >
+                  🛍️ Goofy Shop
+                </button>
+                <button type="button" className="big-btn" onClick={goHome}>
+                  🏠 Home
+                </button>
+              </div>
             </div>
           )}
         </section>
       )}
 
       {screen === "shop" && (
-        <section className="panel pop-in">
+        <section className="panel pop-in shop-panel">
           <div className="play-head">
             <button
               type="button"
@@ -507,8 +712,9 @@ export default function Game() {
             <span className="stars">⭐ {progress.points}</span>
           </div>
           <p className="prompt-sub">
-            Earn stars by playing, then dress Kiki up in the silliest gear in
-            Aotearoa! Look — Kiki is right up there, trying things on. 👀
+            Earn stars by running and answering, then dress Kiki up in the
+            silliest gear in Aotearoa! Look — Kiki is right up there, trying
+            things on. 👀
           </p>
           <div className="shop-grid">
             {SHOP_ITEMS.map((item) => {
