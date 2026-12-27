@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   applyAnswer,
+  applyStars,
   isLevelUp,
   levelForMode,
   pointsForCorrect,
+  runProfileForBand,
   sceneForStep,
   sceneProgress,
 } from "../game";
@@ -160,5 +162,39 @@ describe("progress sanitising and storage", () => {
       setItem: () => undefined,
     };
     expect(loadLocalProgress(storage)).toEqual(createDefaultProgress());
+  });
+});
+
+describe("v2 run stars and profiles", () => {
+  it("applyStars adds collected stars to the same wallet", () => {
+    const start = { ...createDefaultProgress(), points: 25 };
+    const next = applyStars(start, 17);
+    expect(next.points).toBe(42);
+    // The original progress object is untouched (immutable update).
+    expect(start.points).toBe(25);
+  });
+
+  it("applyStars never subtracts: zero, negative and junk inputs are no-ops", () => {
+    const start = { ...createDefaultProgress(), points: 10 };
+    expect(applyStars(start, 0).points).toBe(10);
+    expect(applyStars(start, -5).points).toBe(10);
+    expect(applyStars(start, Number.NaN).points).toBe(10);
+    expect(applyStars(start, 3.9).points).toBe(13);
+  });
+
+  it("run profiles: 6/7/8 gates, Little is slowest and gets a bonus jump", () => {
+    const little = runProfileForBand("little");
+    const growing = runProfileForBand("growing");
+    const big = runProfileForBand("big");
+    expect(little.gates).toBe(6);
+    expect(growing.gates).toBe(7);
+    expect(big.gates).toBe(8);
+    expect(little.baseSpeed).toBeLessThan(growing.baseSpeed);
+    expect(growing.baseSpeed).toBeLessThan(big.baseSpeed);
+    expect(little.bonusJumps).toBe(1);
+    expect(growing.bonusJumps).toBe(0);
+    expect(big.bonusJumps).toBe(0);
+    // Floatier for little kids = gentler gravity.
+    expect(little.gravity).toBeLessThan(big.gravity);
   });
 });
