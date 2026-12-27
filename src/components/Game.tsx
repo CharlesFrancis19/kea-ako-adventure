@@ -221,9 +221,31 @@ export default function Game() {
     };
   }, []);
 
+  /* --------------------- fullscreen run presentation -------------------- */
+  // While a run is on screen the game owns the whole display: lock page
+  // scrolling, and leave browser fullscreen when the run screen goes away.
+  useEffect(() => {
+    if (screen === "play") {
+      document.body.classList.add("run-lock");
+      return () => document.body.classList.remove("run-lock");
+    }
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
+  }, [screen]);
+
   /* ------------------------------- run flow ------------------------------ */
   const startMode = useCallback((m: Mode) => {
     playClick();
+    // Best-effort browser fullscreen for the run. Where the Fullscreen
+    // API is unavailable (e.g. iPhone Safari) the run layer is still a
+    // fixed 100dvh sheet, so the game fills the screen either way.
+    try {
+      const req = document.documentElement.requestFullscreen?.();
+      if (req) void req.catch(() => {});
+    } catch {
+      // Fullscreen is a bonus, never a blocker.
+    }
     const from = progressRef.current;
     const profile = runProfileForBand(from.ageBand);
     const zone = sceneForStep(from.totalCorrect);
@@ -360,26 +382,28 @@ export default function Game() {
 
   return (
     <main className="app">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-emoji">🦜</span> Kiki&apos;s Ako Adventure
-        </div>
-        <div className="hud">
-          <span className="stars" aria-label={`${progress.points} star points`}>
-            ⭐ {progress.points}
-          </span>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={toggleMute}
-            aria-label={progress.muted ? "Turn sound on" : "Turn sound off"}
-          >
-            {progress.muted ? "🔇" : "🔊"}
-          </button>
-        </div>
-      </header>
+      {screen !== "play" && (
+        <header className="topbar">
+          <div className="brand">
+            <span className="brand-emoji">🦜</span> Kiki&apos;s Ako Adventure
+          </div>
+          <div className="hud">
+            <span className="stars" aria-label={`${progress.points} star points`}>
+              ⭐ {progress.points}
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={toggleMute}
+              aria-label={progress.muted ? "Turn sound on" : "Turn sound off"}
+            >
+              {progress.muted ? "🔇" : "🔊"}
+            </button>
+          </div>
+        </header>
+      )}
 
-      <PhaserWorld />
+      <PhaserWorld fill={screen === "play"} />
 
       {screen === "home" && (
         <section className="panel pop-in">
@@ -488,54 +512,63 @@ export default function Game() {
       )}
 
       {screen === "play" && (
-        <section className="panel pop-in">
-          <div className="play-head">
-            <button type="button" className="back-btn" onClick={goHome}>
-              🏠 Home
-            </button>
-            <span className="play-title">
-              {MODE_INFO[mode].emoji} {MODE_INFO[mode].title}
-            </span>
-            <span className="level-badge">
-              {ZONE_INFO[runZone].emoji} {ZONE_INFO[runZone].title}
-            </span>
-          </div>
-
-          <div className="run-hud" aria-live="polite">
-            <span className="run-stars">⭐ {runStars} this run</span>
-            <span className="gate-pips" aria-label={`Gate ${gateIndex} of ${totalGates}`}>
-              {Array.from({ length: totalGates }, (_, i) => (
-                <span
-                  key={i}
-                  className={
-                    i < gatesDone
-                      ? "pip done"
-                      : runPhase === "gate" && i === gateIndex - 1
-                        ? "pip now"
-                        : "pip"
-                  }
-                />
-              ))}
-            </span>
-            <span className="run-gates">
-              {runPhase === "finished"
-                ? "Finished! 🏁"
-                : `Gate ${Math.min(gatesDone + 1, totalGates)} of ${totalGates}`}
-            </span>
+        <div className="run-overlay">
+          <div className="run-topbar">
+            <div className="run-top-side">
+              <button
+                type="button"
+                className="overlay-btn"
+                onClick={goHome}
+                aria-label="Exit the run"
+              >
+                ✕
+              </button>
+              <span className="overlay-chip">
+                {ZONE_INFO[runZone].emoji} {MODE_INFO[mode].title}
+              </span>
+            </div>
+            <div className="run-top-center" aria-live="polite">
+              <span className="gate-pips" aria-label={`Gate ${gateIndex} of ${totalGates}`}>
+                {Array.from({ length: totalGates }, (_, i) => (
+                  <span
+                    key={i}
+                    className={
+                      i < gatesDone
+                        ? "pip done"
+                        : runPhase === "gate" && i === gateIndex - 1
+                          ? "pip now"
+                          : "pip"
+                    }
+                  />
+                ))}
+              </span>
+              <span className="run-gate-label">
+                {runPhase === "finished"
+                  ? "Finished! 🏁"
+                  : `Gate ${Math.min(gatesDone + 1, totalGates)} of ${totalGates}`}
+              </span>
+            </div>
+            <div className="run-top-side end">
+              <span className="overlay-chip stars-chip">⭐ {runStars}</span>
+              <button
+                type="button"
+                className="overlay-btn"
+                onClick={toggleMute}
+                aria-label={progress.muted ? "Turn sound on" : "Turn sound off"}
+              >
+                {progress.muted ? "🔇" : "🔊"}
+              </button>
+            </div>
           </div>
 
           {runPhase === "running" && (
-            <div className="run-hint">
-              <p className="hint-big">Tap the picture — or press SPACE — to make Kiki JUMP! 🦜💨</p>
-              <p className="hint-small">
-                Run through the ⭐ stars to collect them. When a big wooden
-                gate blocks the path, answer its question to burst through!
-              </p>
+            <div className="run-hint-chip">
+              Tap to make Kiki JUMP! 🦜💨
             </div>
           )}
 
           {runPhase === "gate" && question && (
-            <>
+            <div className="question-sheet">
               <h2 className="prompt">{question.prompt}</h2>
               {question.promptSub && (
                 <p className="prompt-sub">{question.promptSub}</p>
@@ -625,11 +658,12 @@ export default function Game() {
                   ) : null}
                 </div>
               )}
-            </>
+            </div>
           )}
 
           {runPhase === "finished" && results && (
-            <div className="results">
+            <div className="results-wrap">
+            <div className="results results-card">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 className="results-kiki"
@@ -691,8 +725,9 @@ export default function Game() {
                 </button>
               </div>
             </div>
+            </div>
           )}
-        </section>
+        </div>
       )}
 
       {screen === "shop" && (
