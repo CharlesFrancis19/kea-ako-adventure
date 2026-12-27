@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Kiki's Ako Adventure app icon: Kiki the Kea on a sunny sky.
+       Master artwork for the app icon. Export a 1024x1024 PNG from this
+       file to generate platform icon sets (see README > App icon). -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6ec3f5"/>
+      <stop offset="1" stop-color="#cdeffb"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#sky)"/>
+  <circle cx="424" cy="86" r="42" fill="#ffd93b"/>
+  <ellipse cx="110" cy="96" rx="64" ry="24" fill="#ffffff" opacity="0.9"/>
+  <ellipse cx="392" cy="150" rx="52" ry="19" fill="#ffffff" opacity="0.85"/>
+  <!-- body -->
+  <ellipse cx="246" cy="330" rx="128" ry="104" fill="#5c8a3c"/>
+  <ellipse cx="262" cy="356" rx="82" ry="66" fill="#93c06f"/>
+  <!-- wing with orange underwing flash -->
+  <ellipse cx="222" cy="338" rx="46" ry="74" fill="#476e2c" transform="rotate(-14 222 338)"/>
+  <ellipse cx="230" cy="352" rx="30" ry="54" fill="#e8762d" transform="rotate(-14 230 352)"/>
+  <!-- head -->
+  <circle cx="322" cy="206" r="66" fill="#6fa04a"/>
+  <circle cx="342" cy="222" r="32" fill="#93c06f" opacity="0.85"/>
+  <!-- kea beak: long, slim, curved -->
+  <path d="M366 182 L452 202 L458 218 L372 216 Z" fill="#4a4a4a"/>
+  <path d="M370 218 L438 222 L428 238 L372 234 Z" fill="#666666"/>
+  <!-- eye -->
+  <circle cx="338" cy="192" r="17" fill="#ffffff"/>
+  <circle cx="343" cy="192" r="9" fill="#1a1a1a"/>
+  <circle cx="347" cy="188" r="3.5" fill="#ffffff"/>
+  <!-- party hat, because Kiki -->
+  <path d="M292 152 L346 152 L318 84 Z" fill="#ff5d8f"/>
+  <path d="M303 118 L334 118 L318 92 Z" fill="#ffd93b"/>
+  <circle cx="318" cy="80" r="13" fill="#ffd93b"/>
+  <!-- ground -->
+  <ellipse cx="256" cy="472" rx="220" ry="30" fill="#77b255"/>
+</svg>
