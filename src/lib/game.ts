@@ -79,3 +79,73 @@ export function sceneForStep(step: number): SceneId {
 export function sceneProgress(step: number): number {
   return (Math.max(0, step) % STEPS_PER_SCENE) / STEPS_PER_SCENE;
 }
+
+/* ------------------------- v2: the big run ----------------------------- */
+
+import type { AgeBand } from "./questions";
+
+/**
+ * Add collected stars to the wallet. Stars are the same currency as
+ * answer points (one wallet — see progress.points), and the total only
+ * ever goes up: a run can add stars, it can never take them away.
+ */
+export function applyStars(progress: Progress, stars: number): Progress {
+  const add = Math.max(0, Math.floor(stars) || 0);
+  if (add === 0) return progress;
+  return { ...progress, points: progress.points + add };
+}
+
+/** Bonus stars that burst out of a gate when Kiki smashes through it. */
+export const GATE_BONUS_STARS = 3;
+
+export interface RunProfile {
+  /** Question gates in one run. */
+  gates: number;
+  /** Starting scroll speed, world px/s. */
+  baseSpeed: number;
+  /** Top scroll speed as the run warms up, world px/s. */
+  maxSpeed: number;
+  /** Gravity, px/s^2 (lower = floatier, more forgiving). */
+  gravity: number;
+  /** Initial jump velocity, px/s (negative = up). */
+  jumpVelocity: number;
+  /** Extra mid-air jumps allowed (the Little band gets a safety hop). */
+  bonusJumps: number;
+}
+
+/**
+ * How a run feels for each age band. Little kids get a slower, floatier
+ * run with a bonus mid-air hop and no way to fail; Big Kids get a
+ * brisker run with snappier jumps.
+ */
+export function runProfileForBand(band: AgeBand): RunProfile {
+  switch (band) {
+    case "little":
+      return {
+        gates: 6,
+        baseSpeed: 250,
+        maxSpeed: 330,
+        gravity: 1450,
+        jumpVelocity: -620,
+        bonusJumps: 1,
+      };
+    case "growing":
+      return {
+        gates: 7,
+        baseSpeed: 310,
+        maxSpeed: 420,
+        gravity: 1700,
+        jumpVelocity: -690,
+        bonusJumps: 0,
+      };
+    case "big":
+      return {
+        gates: 8,
+        baseSpeed: 360,
+        maxSpeed: 500,
+        gravity: 1900,
+        jumpVelocity: -740,
+        bonusJumps: 0,
+      };
+  }
+}
