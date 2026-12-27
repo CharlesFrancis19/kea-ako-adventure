@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * Mounts the Phaser trail world (Kiki + animated scenery) into a stage
+ * Mounts the Phaser runner world (Kiki + painted scenery) into a stage
  * div. Phaser is loaded lazily and only on the client. If Phaser fails
  * to load for any reason, a friendly static fallback is shown instead —
  * the game itself (questions, points, shop) keeps working without it.
@@ -19,8 +19,8 @@ export default function PhaserWorld() {
     (async () => {
       try {
         const Phaser = (await import("phaser")).default;
-        const { TrailScene, WORLD_W, WORLD_H } = await import(
-          "@/game/TrailScene"
+        const { RunScene, WORLD_W, WORLD_H } = await import(
+          "@/game/RunScene"
         );
         if (cancelled || !parentRef.current) return;
         game = new Phaser.Game({
@@ -28,7 +28,7 @@ export default function PhaserWorld() {
           parent: parentRef.current,
           width: WORLD_W,
           height: WORLD_H,
-          scene: [TrailScene],
+          scene: [RunScene],
           scale: {
             mode: Phaser.Scale.FIT,
             autoCenter: Phaser.Scale.CENTER_BOTH,
@@ -62,7 +62,7 @@ export default function PhaserWorld() {
       ref={parentRef}
       className="world-stage"
       role="img"
-      aria-label="Kiki the Kea hopping along an adventure trail through the beach, the bush and the mountains"
+      aria-label="Kiki the Kea running through the beach, the bush and the mountains, jumping for stars and bursting through question gates"
     />
   );
 }
