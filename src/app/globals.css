@@ -163,6 +163,312 @@ button {
   opacity: 0.9;
 }
 
+/* ------------------------- full-screen run mode ------------------------ */
+
+/* While a run is on screen the page must not scroll or bounce. */
+body.run-lock {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* During a run the stage leaves the page flow and becomes a fixed
+ * full-viewport layer: the game fills the whole screen on any device,
+ * even where the Fullscreen API is unavailable (iPhone Safari). */
+.world-stage--run {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-height: none;
+  aspect-ratio: auto;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  z-index: 40;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+.world-stage--run canvas {
+  touch-action: none;
+}
+
+/* All run UI floats over the canvas inside this layer. */
+.run-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  font-family: var(--font);
+}
+
+.run-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right))
+    10px calc(12px + env(safe-area-inset-left));
+}
+
+.run-top-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.run-top-side.end {
+  justify-content: flex-end;
+}
+
+.run-top-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 4px;
+}
+
+.run-gate-label {
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: var(--cream);
+  background: rgba(6, 26, 19, 0.62);
+  padding: 3px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.overlay-btn {
+  pointer-events: auto;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--cream);
+  background: rgba(6, 26, 19, 0.72);
+  border: 2px solid rgba(255, 249, 236, 0.45);
+  border-radius: 999px;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35);
+}
+
+.overlay-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
+}
+
+.overlay-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  font-size: 0.98rem;
+  color: var(--cream);
+  background: rgba(6, 26, 19, 0.62);
+  padding: 8px 14px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.overlay-chip.stars-chip {
+  background: linear-gradient(180deg, #ffd964, var(--gold));
+  color: #5c3d00;
+  border: 2px solid var(--gold-deep);
+  font-size: 1.05rem;
+}
+
+.run-hint-chip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  background: rgba(6, 26, 19, 0.66);
+  color: var(--cream);
+  font-family: var(--font-display);
+  font-size: clamp(0.95rem, 3.4vw, 1.15rem);
+  padding: 9px 18px;
+  border-radius: 999px;
+  white-space: nowrap;
+  animation: hint-bob 1.8s ease-in-out infinite;
+}
+
+@keyframes hint-bob {
+  0%,
+  100% {
+    transform: translateX(-50%) translateY(0);
+  }
+  50% {
+    transform: translateX(-50%) translateY(-4px);
+  }
+}
+
+/* The question panel becomes a sheet inside the game area. */
+.question-sheet {
+  pointer-events: auto;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  width: min(700px, calc(100vw - 20px));
+  max-height: 74dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--cream);
+  border: 3px solid var(--card-border);
+  border-radius: 22px;
+  box-shadow: 0 10px 0 rgba(4, 20, 14, 0.45), 0 22px 38px rgba(0, 0, 0, 0.4);
+  padding: 16px 18px 18px;
+  animation: sheet-in 0.28s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+/* The results screen is a centred card over the finished world. */
+.results-wrap {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: calc(64px + env(safe-area-inset-top)) 14px
+    calc(14px + env(safe-area-inset-bottom));
+}
+
+.results-card {
+  pointer-events: auto;
+  width: min(620px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--cream);
+  border: 3px solid var(--card-border);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 0 rgba(4, 20, 14, 0.55), 0 22px 38px rgba(0, 0, 0, 0.35);
+  padding: 20px 20px 22px;
+}
+
+/* Narrow screens (portrait phones): the gate pips + label drop to their
+ * own centred row so nothing in the HUD overlaps. */
+@media (max-width: 560px) {
+  .run-topbar {
+    flex-wrap: wrap;
+  }
+
+  .run-top-center {
+    order: 3;
+    width: 100%;
+    padding-top: 0;
+  }
+
+  .overlay-chip {
+    font-size: 0.88rem;
+    padding: 7px 11px;
+  }
+
+  .overlay-chip.stars-chip {
+    font-size: 0.95rem;
+  }
+
+  .gate-pips .pip {
+    width: 12px;
+    height: 12px;
+  }
+
+  .run-hint-chip {
+    max-width: calc(100vw - 24px);
+    white-space: normal;
+    text-align: center;
+  }
+}
+
+/* Short screens (landscape phones): compress the question sheet so the
+ * choices stay reachable without scrolling the world. */
+@media (max-height: 500px) {
+  .question-sheet {
+    max-height: 86dvh;
+    padding: 10px 14px 12px;
+  }
+
+  .question-sheet .prompt {
+    font-size: 1.25rem;
+    margin: 2px 0 0;
+  }
+
+  .question-sheet .prompt-sub {
+    margin: 2px 0 4px;
+    font-size: 0.9rem;
+  }
+
+  .question-sheet .big-emoji {
+    font-size: 2.4rem;
+    margin: 2px 0;
+  }
+
+  .question-sheet .big-swatch {
+    width: 62px;
+    height: 62px;
+    margin: 4px auto;
+  }
+
+  .question-sheet .tiles {
+    margin: 6px 0;
+  }
+
+  .question-sheet .tile {
+    width: 40px;
+    height: 46px;
+    font-size: 1.3rem;
+  }
+
+  .question-sheet .count-obj {
+    font-size: 1.4rem;
+  }
+
+  .question-sheet .choices {
+    margin-top: 8px;
+    gap: 8px;
+  }
+
+  .question-sheet .choice {
+    padding: 8px 8px 7px;
+  }
+
+  .question-sheet .choice-emoji {
+    font-size: 1.4rem;
+  }
+
+  .question-sheet .choice-label {
+    font-size: 1.1rem;
+  }
+
+  .question-sheet .feedback {
+    margin-top: 8px;
+    padding: 8px 12px;
+    font-size: 1.05rem;
+  }
+
+  .results-kiki {
+    width: 74px;
+  }
+}
+
 /* -------------------------------- panels -------------------------------- */
 
 .panel {
