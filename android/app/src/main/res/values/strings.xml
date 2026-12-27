@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Kiki\'s Ako Adventure</string>
+    <string name="title_activity_main">Kiki\'s Ako Adventure</string>
+    <string name="package_name">com.charlesfrancis.ako</string>
+    <string name="custom_url_scheme">com.charlesfrancis.ako</string>
+</resources>
