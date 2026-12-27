@@ -1,0 +1,83 @@
+rules_version = '2';
+
+// Kiki's Ako Adventure — Firestore security rules.
+//
+// Model: each signed-in player (anonymous auth is fine) owns exactly one
+// document, users/{uid}, holding their game progress. A player can only
+// ever read or write their OWN document, and the document's shape is
+// validated on every write: points are non-negative integers, item lists
+// may only contain real shop catalogue ids, equipped items must be owned,
+// and text/number fields are type- and range-checked.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function catalogue() {
+      return [
+        'cone-hat', 'pineapple-shades', 'gumboots', 'cape', 'tutu',
+        'moustache', 'flower-crown', 'party-hat', 'rocket', 'banana-hat'
+      ];
+    }
+
+    function isItemList(value) {
+      return value is list
+        && value.size() <= catalogue().size()
+        && value.hasOnly(catalogue());
+    }
+
+    function isNonNegativeInt(value) {
+      return value is int && value >= 0;
+    }
+
+    function validModeStats(stats) {
+      return stats is map
+        && stats.keys().hasOnly(['correct', 'answered'])
+        && isNonNegativeInt(stats.correct)
+        && isNonNegativeInt(stats.answered)
+        && stats.answered >= stats.correct;
+    }
+
+    function validProgress(data) {
+      return data.keys().hasOnly([
+          'version', 'displayName', 'ageBand', 'points', 'totalCorrect',
+          'ownedItems', 'equippedItems', 'muted', 'modes', 'updatedAt'
+        ])
+        && data.version == 1
+        && data.displayName is string
+        && data.displayName.size() <= 24
+        && data.ageBand in ['little', 'growing', 'big']
+        && isNonNegativeInt(data.points)
+        && isNonNegativeInt(data.totalCorrect)
+        && isItemList(data.ownedItems)
+        && isItemList(data.equippedItems)
+        && data.equippedItems.hasOnly(data.ownedItems)
+        && data.muted is bool
+        && data.modes is map
+        && data.modes.keys().hasOnly(['letters', 'spelling', 'counting', 'words'])
+        && validModeStats(data.modes.letters)
+        && validModeStats(data.modes.spelling)
+        && validModeStats(data.modes.counting)
+        && validModeStats(data.modes.words);
+    }
+
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create, update: if isOwner(uid) && validProgress(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Everything else is locked down.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
