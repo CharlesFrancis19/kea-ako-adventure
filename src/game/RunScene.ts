@@ -7,10 +7,12 @@ export const WORLD_W = 1280;
 export const WORLD_H = 720;
 
 const GROUND_H = 104;
-const GROUND_TOP = WORLD_H - GROUND_H;
-const FEET_Y = GROUND_TOP + 76;
 const KIKI_X = 300;
-const KIKI_H = 196;
+/** Kiki's reference height on a 720-tall stage. Her live height scales
+ * with the actual viewport height (~14% of it, clamped 60..100) so she
+ * stays small relative to the world on any screen — see computeLayout.
+ * All item anchors are defined at this reference size and scaled. */
+const BASE_KIKI_H = 100;
 
 type SceneMode = "idle" | "run" | "gate" | "opening" | "done";
 
@@ -44,20 +46,34 @@ interface FlagObj {
 type CourseObj = StarObj | GateObj | FlagObj;
 
 /* Item anchor points on Kiki, in container space (feet at 0,0), tuned to
- * the idle sprite's proportions (181 x 196 display size). */
+ * the idle sprite's proportions at the reference height (BASE_KIKI_H). */
 const ANCHORS = {
-  crown: { x: 14, y: -182 },
-  eye: { x: 30, y: -148 },
-  beak: { x: 64, y: -112 },
-  waist: { x: -4, y: -68 },
-  back: { x: -58, y: -112 },
-  footL: { x: -16, y: 4 },
-  footR: { x: 22, y: 4 },
+  crown: { x: 7, y: -93 },
+  eye: { x: 15, y: -76 },
+  beak: { x: 33, y: -57 },
+  waist: { x: -2, y: -35 },
+  back: { x: -30, y: -57 },
+  footL: { x: -8, y: 2 },
+  footR: { x: 11, y: 2 },
 };
 
 export class RunScene extends Phaser.Scene {
   private mode: SceneMode = "idle";
   private zone: SceneId = "beach";
+
+  /* Live viewport geometry — the game runs in Phaser Scale RESIZE mode,
+   * so these track the actual canvas size (full screen during a run)
+   * and everything in the world is laid out from them. */
+  private viewW = WORLD_W;
+  private viewH = WORLD_H;
+  private groundTop = WORLD_H - GROUND_H;
+  private feetY = WORLD_H - GROUND_H + 76;
+  private kikiX = KIKI_X;
+  private kikiH = BASE_KIKI_H;
+  private itemDefs: Record<
+    string,
+    { x: number; y: number; ox: number; oy: number; rot?: number; scale?: number }
+  > = {};
 
   private bgTile!: Phaser.GameObjects.TileSprite;
   private groundTile!: Phaser.GameObjects.TileSprite;
@@ -113,29 +129,31 @@ export class RunScene extends Phaser.Scene {
   create(): void {
     this.makeHelperTextures();
     this.makeItemTextures();
+    this.computeLayout();
 
     // --- backdrop: mirrored painted zone, slow parallax ---
     this.bgTile = this.add
-      .tileSprite(0, 0, WORLD_W, WORLD_H, this.wideTexture(this.zone))
+      .tileSprite(0, 0, this.viewW, this.viewH, this.wideTexture(this.zone))
       .setOrigin(0, 0)
       .setDepth(0);
-    const bgScale = WORLD_H / 1152;
+    const bgScale = this.viewH / 1152;
     this.bgTile.tileScaleX = bgScale;
     this.bgTile.tileScaleY = bgScale;
 
     // --- drifting clouds ---
     for (let i = 0; i < 4; i++) {
       const c = this.add
-        .image(Phaser.Math.Between(0, WORLD_W), Phaser.Math.Between(36, 190), "cloud")
+        .image(Phaser.Math.Between(0, this.viewW), Phaser.Math.Between(36, 190), "cloud")
         .setDepth(1)
         .setAlpha(0.8)
         .setScale(Phaser.Math.FloatBetween(0.9, 1.7));
+      c.setData("f", c.scaleX);
       this.clouds.push(c);
     }
 
     // --- ground strip ---
     this.groundTile = this.add
-      .tileSprite(0, GROUND_TOP, WORLD_W, GROUND_H, `ground-${this.zone}`)
+      .tileSprite(0, this.groundTop, this.viewW, GROUND_H, `ground-${this.zone}`)
       .setOrigin(0, 0)
       .setDepth(2);
 
@@ -168,9 +186,10 @@ export class RunScene extends Phaser.Scene {
 
     // --- Kiki ---
     this.shadow = this.add
-      .image(KIKI_X, FEET_Y + 10, "shadow")
+      .image(this.kikiX, this.feetY + 10, "shadow")
       .setDepth(4)
-      .setAlpha(0.32);
+      .setAlpha(0.32)
+      .setDisplaySize(76, 15);
     this.buildKiki();
 
     // --- bridge wiring ---
@@ -194,34 +213,98 @@ export class RunScene extends Phaser.Scene {
     this.input.keyboard?.on("keydown-SPACE", () => this.tryJump());
     this.input.keyboard?.on("keydown-UP", () => this.tryJump());
 
+    // --- follow the canvas when it resizes (fullscreen runs, rotation) ---
+    this.scale.on("resize", (size: Phaser.Structs.Size) => {
+      this.handleResize(size.width, size.height);
+    });
+    this.handleResize(this.scale.width, this.scale.height);
+
     gameBridge.emit("scene-ready");
+  }
+
+  /* ------------------------------ layout ------------------------------- */
+
+  /** Recompute world geometry from the current canvas size. */
+  private computeLayout(): void {
+    const w = this.scale.width || WORLD_W;
+    const h = this.scale.height || WORLD_H;
+    this.viewW = w;
+    this.viewH = h;
+    this.groundTop = h - GROUND_H;
+    this.feetY = this.groundTop + 76;
+    this.kikiX = Math.round(Phaser.Math.Clamp(w * 0.24, 110, KIKI_X));
+    // ~14% of the play-area height, so the world feels big around her
+    // in portrait and landscape alike.
+    this.kikiH = Math.round(Phaser.Math.Clamp(h * 0.14, 60, BASE_KIKI_H));
+  }
+
+  /** Scale factor for everything pinned to Kiki's body. */
+  private get kikiF(): number {
+    return this.kikiH / BASE_KIKI_H;
+  }
+
+  /** Re-apply Kiki's size and every item anchor at the current scale. */
+  private applyKikiScale(): void {
+    if (!this.kiki) return;
+    const f = this.kikiF;
+    this.setKikiTexture(this.kiki.texture.key);
+    this.capeSprite.setPosition(-23 * f, -64 * f).setScale(0.32 * f);
+    for (const [id, d] of Object.entries(this.itemDefs)) {
+      const s = this.itemSprites.get(id);
+      if (s) s.setPosition(d.x * f, d.y * f).setScale((d.scale ?? 1) * f);
+    }
+    this.flame
+      .setPosition((ANCHORS.back.x - 13) * f, (ANCHORS.back.y + 27) * f)
+      .setScale(0.31 * f);
+  }
+
+  /** Re-lay the world out after the canvas changes size. */
+  private handleResize(w: number, h: number): void {
+    if (!w || !h || !this.bgTile) return;
+    this.computeLayout();
+    this.bgTile.setSize(this.viewW, this.viewH);
+    const bgScale = this.viewH / 1152;
+    this.bgTile.tileScaleX = bgScale;
+    this.bgTile.tileScaleY = bgScale;
+    this.groundTile.setPosition(0, this.groundTop);
+    this.groundTile.setSize(this.viewW, GROUND_H);
+    this.kikiGroup.setX(this.kikiX);
+    if (this.grounded) this.kikiGroup.setY(this.feetY);
+    this.shadow.setPosition(this.kikiX, this.feetY + 10);
+    this.applyKikiScale();
+    // Clouds were sized for a wide stage — shrink them on narrow ones.
+    const cloudScale = Phaser.Math.Clamp(this.viewW / WORLD_W, 0.38, 1);
+    for (const c of this.clouds) {
+      c.setScale((c.getData("f") as number) * cloudScale);
+    }
   }
 
   /* --------------------------- Kiki & items ---------------------------- */
 
   private buildKiki(): void {
     this.capeSprite = this.add
-      .image(-46, -126, "item-cape")
+      .image(-23, -64, "item-cape")
       .setOrigin(0.88, 0.1)
-      .setScale(0.62)
+      .setScale(0.32)
       .setVisible(false);
     this.kiki = this.add.image(0, 0, "kiki-idle").setOrigin(0.5, 1);
     this.setKikiTexture("kiki-idle");
 
-    this.kikiGroup = this.add.container(KIKI_X, FEET_Y, [this.capeSprite, this.kiki]);
+    this.kikiGroup = this.add.container(this.kikiX, this.feetY, [this.capeSprite, this.kiki]);
     this.kikiGroup.setDepth(5);
 
-    const defs: Record<string, { x: number; y: number; ox: number; oy: number; rot?: number; scale?: number }> = {
-      "cone-hat": { x: 20, y: -178, ox: 0.5, oy: 1, rot: -0.06, scale: 0.85 },
-      "party-hat": { x: 20, y: -178, ox: 0.5, oy: 1, rot: 0.1, scale: 0.8 },
-      "banana-hat": { x: 20, y: -176, ox: 0.5, oy: 1, rot: -0.04, scale: 0.8 },
-      "flower-crown": { x: 14, y: -194, ox: 0.5, oy: 0.45, rot: 0.04, scale: 0.62 },
-      "pineapple-shades": { ...ANCHORS.eye, ox: 0.5, oy: 0.5, scale: 0.6 },
-      moustache: { ...ANCHORS.beak, ox: 0.5, oy: 0.5, scale: 0.55 },
-      tutu: { ...ANCHORS.waist, ox: 0.5, oy: 0.32, scale: 0.66 },
-      gumboots: { x: 2, y: 3, ox: 0.5, oy: 0.72, scale: 0.55 },
-      rocket: { ...ANCHORS.back, ox: 0.5, oy: 0.5, rot: -0.32, scale: 0.6 },
+    const defs: typeof this.itemDefs = {
+      "cone-hat": { x: 10, y: -91, ox: 0.5, oy: 1, rot: -0.06, scale: 0.43 },
+      "party-hat": { x: 10, y: -91, ox: 0.5, oy: 1, rot: 0.1, scale: 0.41 },
+      "banana-hat": { x: 10, y: -90, ox: 0.5, oy: 1, rot: -0.04, scale: 0.41 },
+      "flower-crown": { x: 7, y: -99, ox: 0.5, oy: 0.45, rot: 0.04, scale: 0.32 },
+      "pineapple-shades": { ...ANCHORS.eye, ox: 0.5, oy: 0.5, scale: 0.31 },
+      moustache: { ...ANCHORS.beak, ox: 0.5, oy: 0.5, scale: 0.28 },
+      tutu: { ...ANCHORS.waist, ox: 0.5, oy: 0.32, scale: 0.34 },
+      gumboots: { x: 1, y: 2, ox: 0.5, oy: 0.72, scale: 0.28 },
+      rocket: { ...ANCHORS.back, ox: 0.5, oy: 0.5, rot: -0.32, scale: 0.31 },
     };
+    this.itemDefs = defs;
     for (const [id, d] of Object.entries(defs)) {
       const s = this.add
         .image(d.x, d.y, `item-${id}`)
@@ -234,9 +317,9 @@ export class RunScene extends Phaser.Scene {
     }
     // Rocket flame sits under the rocket, shown only mid-jump.
     this.flame = this.add
-      .image(ANCHORS.back.x - 26, ANCHORS.back.y + 52, "item-flame")
+      .image(ANCHORS.back.x - 13, ANCHORS.back.y + 27, "item-flame")
       .setOrigin(0.5, 0)
-      .setScale(0.6)
+      .setScale(0.31)
       .setVisible(false);
     this.kikiGroup.add(this.flame);
     // The cape must render behind the body.
@@ -247,7 +330,7 @@ export class RunScene extends Phaser.Scene {
     this.kiki.setTexture(key);
     const frame = this.kiki.frame;
     const ratio = frame.width / frame.height;
-    this.kiki.setDisplaySize(KIKI_H * ratio, KIKI_H);
+    this.kiki.setDisplaySize(this.kikiH * ratio, this.kikiH);
   }
 
   private setEquipped(items: string[]): void {
@@ -327,7 +410,7 @@ export class RunScene extends Phaser.Scene {
     this.speed = 0;
     this.vy = 0;
     this.grounded = true;
-    this.kikiGroup.setPosition(KIKI_X, FEET_Y);
+    this.kikiGroup.setPosition(this.kikiX, this.feetY);
     this.kikiGroup.setScale(1, 1);
     this.kikiGroup.setRotation(0);
     this.setKikiTexture("kiki-idle");
@@ -369,7 +452,7 @@ export class RunScene extends Phaser.Scene {
         objs.push({
           kind: "star",
           courseX: at + t * 340,
-          baseY: FEET_Y - 52 - Math.sin(t * Math.PI) * 138,
+          baseY: this.feetY - 52 - Math.sin(t * Math.PI) * 138,
           phase: Math.random() * Math.PI * 2,
           sprite: undefined as unknown as Phaser.GameObjects.Image,
           collected: false,
@@ -381,11 +464,11 @@ export class RunScene extends Phaser.Scene {
       const segLen = rand(1650, 2000);
       // Two star patterns per segment, placed along the way.
       const p1 = Math.random();
-      if (p1 < 0.45) starLine(x + segLen * 0.22, FEET_Y - 50, 5);
+      if (p1 < 0.45) starLine(x + segLen * 0.22, this.feetY - 50, 5);
       else starArc(x + segLen * 0.16);
       const p2 = Math.random();
       if (p2 < 0.5) starArc(x + segLen * 0.55);
-      else starLine(x + segLen * 0.6, FEET_Y - 50, 4);
+      else starLine(x + segLen * 0.6, this.feetY - 50, 4);
       x += segLen;
       objs.push({
         kind: "gate",
@@ -440,10 +523,10 @@ export class RunScene extends Phaser.Scene {
     this.grounded = true;
     this.vy = 0;
     this.jumpsUsed = 0;
-    this.kikiGroup.y = FEET_Y;
+    this.kikiGroup.y = this.feetY;
     this.kikiGroup.setRotation(0);
     this.setKikiTexture("kiki-run-a");
-    this.dust.explode(7, KIKI_X - 10, FEET_Y + 8);
+    this.dust.explode(7, this.kikiX - 6, this.feetY + 8);
     this.tweens.add({
       targets: this.kikiGroup,
       scaleY: 0.84,
@@ -458,27 +541,27 @@ export class RunScene extends Phaser.Scene {
     if (this.mode !== "gate") return;
     this.tweens.add({
       targets: this.kikiGroup,
-      x: KIKI_X - 9,
+      x: this.kikiX - 9,
       duration: 55,
       yoyo: true,
       repeat: 3,
       ease: "Sine.easeInOut",
-      onComplete: () => this.kikiGroup.setX(KIKI_X),
+      onComplete: () => this.kikiGroup.setX(this.kikiX),
     });
   }
 
   private idleCelebrate(): void {
     if (this.mode !== "idle") return;
     this.setKikiTexture("kiki-celebrate");
-    this.confetti.explode(22, KIKI_X, FEET_Y - 190);
+    this.confetti.explode(22, this.kikiX, this.feetY - 110);
     this.tweens.add({
       targets: this.kikiGroup,
-      y: FEET_Y - 34,
+      y: this.feetY - 20,
       duration: 220,
       yoyo: true,
       ease: "Quad.easeOut",
       onComplete: () => {
-        this.kikiGroup.setY(FEET_Y);
+        this.kikiGroup.setY(this.feetY);
         if (this.mode === "idle") this.setKikiTexture("kiki-idle");
       },
     });
@@ -509,7 +592,7 @@ export class RunScene extends Phaser.Scene {
     this.gatesPassed += 1;
     playGateOpen();
     const gx = gate.container.x;
-    this.confetti.explode(30, gx, FEET_Y - 220);
+    this.confetti.explode(30, gx, this.feetY - 215);
     this.tweens.add({
       targets: gate.doorL,
       rotation: -1.85,
@@ -536,11 +619,11 @@ export class RunScene extends Phaser.Scene {
     });
     // Bonus stars spill out just past the gate for Kiki to scoop up.
     for (let i = 0; i < GATE_BONUS_STARS; i++) {
-      const star = this.makeStarSprite(gx + 250 + i * 74, FEET_Y - 50);
+      const star = this.makeStarSprite(gx + 250 + i * 74, this.feetY - 50);
       this.course.push({
         kind: "star",
-        courseX: this.distance + (gx + 250 + i * 74 - KIKI_X),
-        baseY: FEET_Y - 50,
+        courseX: this.distance + (gx + 250 + i * 74 - this.kikiX),
+        baseY: this.feetY - 50,
         phase: Math.random() * Math.PI * 2,
         sprite: star,
         collected: false,
@@ -557,18 +640,18 @@ export class RunScene extends Phaser.Scene {
   private finishRun(): void {
     this.mode = "done";
     this.setKikiTexture("kiki-celebrate");
-    this.confetti.explode(34, KIKI_X + 30, FEET_Y - 200);
+    this.confetti.explode(34, this.kikiX + 30, this.feetY - 150);
     this.time.delayedCall(280, () =>
-      this.confetti.explode(24, KIKI_X - 60, FEET_Y - 240),
+      this.confetti.explode(24, this.kikiX - 60, this.feetY - 185),
     );
     this.tweens.add({
       targets: this.kikiGroup,
-      y: FEET_Y - 44,
+      y: this.feetY - 26,
       duration: 240,
       yoyo: true,
       repeat: 1,
       ease: "Quad.easeOut",
-      onComplete: () => this.kikiGroup.setY(FEET_Y),
+      onComplete: () => this.kikiGroup.setY(this.feetY),
     });
     gameBridge.emit("run-finished", {
       stars: this.runStars,
@@ -582,13 +665,13 @@ export class RunScene extends Phaser.Scene {
     return this.add
       .image(x, y, "star")
       .setDepth(3)
-      .setScale(0.9);
+      .setScale(0.5);
   }
 
   private spawnObject(obj: CourseObj): void {
     // Bonus stars from a burst gate arrive pre-spawned — never double-make.
     if (obj.kind === "star" ? !!obj.sprite : !!obj.container) return;
-    const x = KIKI_X + (obj.courseX - this.distance);
+    const x = this.kikiX + (obj.courseX - this.distance);
     if (obj.kind === "star") {
       obj.sprite = this.makeStarSprite(x, obj.baseY);
     } else if (obj.kind === "gate") {
@@ -611,8 +694,11 @@ export class RunScene extends Phaser.Scene {
         .setOrigin(0.5, 0.5);
       const sign = this.add.container(0, -318, [signBg, signText]);
       const container = this.add
-        .container(x, FEET_Y, [doorL, doorR, postL, postR, bar, sign])
-        .setDepth(3);
+        .container(x, this.feetY, [doorL, doorR, postL, postR, bar, sign])
+        .setDepth(3)
+        // ~2.2x Kiki's height at any screen size: a big door she bursts
+        // through, while the world still feels spacious around her.
+        .setScale(0.55 * this.kikiF);
       obj.container = container;
       obj.doorL = doorL;
       obj.doorR = doorR;
@@ -621,8 +707,9 @@ export class RunScene extends Phaser.Scene {
       const pole = this.add.image(0, 0, "flag-pole").setOrigin(0.5, 1);
       const flag = this.add.image(8, -288, "flag").setOrigin(0, 0.5);
       obj.container = this.add
-        .container(x, FEET_Y, [pole, flag])
-        .setDepth(3);
+        .container(x, this.feetY, [pole, flag])
+        .setDepth(3)
+        .setScale(0.75 * this.kikiF);
     }
   }
 
@@ -635,7 +722,7 @@ export class RunScene extends Phaser.Scene {
           : ["rock", "tuft", "rock"];
     const kind = kinds[Phaser.Math.Between(0, kinds.length - 1)];
     const t = this.add
-      .image(x, FEET_Y + Phaser.Math.Between(16, 44), kind)
+      .image(x, this.feetY + Phaser.Math.Between(16, 44), kind)
       .setDepth(6)
       .setScale(Phaser.Math.FloatBetween(0.55, 1.05))
       .setAlpha(0.95);
@@ -677,7 +764,7 @@ export class RunScene extends Phaser.Scene {
     for (const c of this.clouds) {
       c.x -= (7 + eff * 0.05) * dt;
       if (c.x < -240) {
-        c.x = WORLD_W + 240;
+        c.x = this.viewW + 240;
         c.y = Phaser.Math.Between(36, 190);
       }
     }
@@ -686,19 +773,21 @@ export class RunScene extends Phaser.Scene {
     if (this.mode === "run" || this.mode === "opening" || this.mode === "gate") {
       while (
         this.spawnIdx < this.course.length &&
-        this.course[this.spawnIdx].courseX - this.distance < WORLD_W + 260 - KIKI_X
+        this.course[this.spawnIdx].courseX - this.distance < this.viewW + 260 - this.kikiX
       ) {
         this.spawnObject(this.course[this.spawnIdx]);
         this.spawnIdx += 1;
       }
       if (this.distance > this.nextTuftAt) {
-        this.spawnTuft(WORLD_W + 80);
+        this.spawnTuft(this.viewW + 80);
         this.nextTuftAt = this.distance + Phaser.Math.Between(340, 620);
       }
     }
 
     // Move + process course objects.
-    const kikiCentreY = this.kikiGroup.y - 96;
+    const kikiCentreY = this.kikiGroup.y - this.kikiH / 2;
+    const starRx = 30 + 28 * this.kikiF;
+    const starRy = 36 + 36 * this.kikiF;
     for (const obj of this.course) {
       if (obj.kind === "star") {
         if (!obj.sprite || obj.collected) continue;
@@ -707,8 +796,8 @@ export class RunScene extends Phaser.Scene {
           obj.baseY + Math.sin(this.time.now / 300 + obj.phase) * 6;
         obj.sprite.rotation += dt * 1.6;
         if (
-          Math.abs(obj.sprite.x - KIKI_X) < 74 &&
-          Math.abs(obj.sprite.y - kikiCentreY) < 100
+          Math.abs(obj.sprite.x - this.kikiX) < starRx &&
+          Math.abs(obj.sprite.y - kikiCentreY) < starRy
         ) {
           obj.collected = true;
           this.runStars += 1;
@@ -729,7 +818,7 @@ export class RunScene extends Phaser.Scene {
         if (
           this.mode === "run" &&
           !obj.triggered &&
-          obj.container.x <= KIKI_X + 330
+          obj.container.x <= this.kikiX + 300
         ) {
           obj.triggered = true;
           this.mode = "gate";
@@ -742,9 +831,9 @@ export class RunScene extends Phaser.Scene {
         obj.container.x -= eff * dt;
         if (
           (this.mode === "run" || this.mode === "opening") &&
-          obj.container.x <= KIKI_X + 56
+          obj.container.x <= this.kikiX + 56
         ) {
-          obj.container.x = KIKI_X + 56;
+          obj.container.x = this.kikiX + 56;
           this.finishRun();
         }
       }
@@ -764,8 +853,8 @@ export class RunScene extends Phaser.Scene {
     if (!this.grounded) {
       this.vy += this.profile.gravity * dt;
       let y = this.kikiGroup.y + this.vy * dt;
-      if (y >= FEET_Y) {
-        y = FEET_Y;
+      if (y >= this.feetY) {
+        y = this.feetY;
         this.kikiGroup.y = y;
         if (this.mode === "run" || this.mode === "opening") this.land();
         else {
@@ -784,7 +873,7 @@ export class RunScene extends Phaser.Scene {
         this.equipped.includes("rocket") && this.vy < 240,
       );
       if (this.flame.visible) {
-        this.flame.setScale(0.55 + Math.random() * 0.22);
+        this.flame.setScale((0.28 + Math.random() * 0.11) * this.kikiF);
       }
     } else {
       this.flame.setVisible(false);
@@ -797,14 +886,17 @@ export class RunScene extends Phaser.Scene {
           this.setKikiTexture(this.runFrameA ? "kiki-run-a" : "kiki-run-b");
         }
         this.kikiGroup.y =
-          FEET_Y - Math.abs(Math.sin(this.time.now / 64)) * 3.2;
+          this.feetY - Math.abs(Math.sin(this.time.now / 64)) * 3.2;
       }
     }
 
     // Shadow tracks jump height.
-    const airH = FEET_Y - this.kikiGroup.y;
+    const airH = this.feetY - this.kikiGroup.y;
     const shScale = Phaser.Math.Clamp(1 - airH / 620, 0.55, 1);
-    this.shadow.setScale(shScale);
+    this.shadow.setDisplaySize(
+      76 * this.kikiF * shScale,
+      15 * this.kikiF * shScale,
+    );
     this.shadow.setAlpha(0.32 * shScale);
   }
 
