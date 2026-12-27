@@ -5,7 +5,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Kiki's Ako Adventure — a learning game for kids",
   description:
-    "A goofy 2D learning game for kids aged 3-10: letters, spelling, counting and maths, words and colours — with Kiki the Kea and a very silly dress-up shop.",
+    "A storybook running adventure for kids aged 3-10: dash with Kiki the Kea through the beach, bush and mountains, leap for stars, and burst through question gates — letters, spelling, counting and maths, words and colours — plus a very silly dress-up shop.",
 };
 
 export const viewport: Viewport = {
@@ -13,7 +13,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
-  themeColor: "#6ec3f5",
+  themeColor: "#14532d",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
