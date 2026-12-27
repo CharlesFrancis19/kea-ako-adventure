@@ -121,3 +121,30 @@ export function playClick(): void {
   if (!ac) return;
   tone(ac, 700, ac.currentTime, 0.06, "triangle", 0.06);
 }
+
+/** Sparkly blip when Kiki runs through a star. */
+export function playStar(): void {
+  const ac = getCtx();
+  if (!ac) return;
+  const t = ac.currentTime;
+  tone(ac, 1567.98, t, 0.09, "sine", 0.07); // G6
+  tone(ac, 2093.0, t + 0.04, 0.12, "sine", 0.05); // C7
+}
+
+/** Soft whoosh as Kiki leaves the ground. */
+export function playJump(): void {
+  const ac = getCtx();
+  if (!ac) return;
+  sweep(ac, 420, 880, ac.currentTime, 0.14, 0.05);
+}
+
+/** Woody crash + cheer when a question gate bursts open. */
+export function playGateOpen(): void {
+  const ac = getCtx();
+  if (!ac) return;
+  const t = ac.currentTime;
+  sweep(ac, 180, 60, t, 0.18, 0.14); // low wooden thump
+  tone(ac, 659.25, t + 0.1, 0.16, "triangle", 0.12); // E5
+  tone(ac, 783.99, t + 0.18, 0.16, "triangle", 0.12); // G5
+  tone(ac, 1046.5, t + 0.26, 0.3, "triangle", 0.12); // C6
+}
